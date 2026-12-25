@@ -72,9 +72,13 @@ const THEMES = [
       }
       return s;
     })() },
-  { id: 'nebula', label: 'Nebula', bg: 0xFF0B0618, stops: [
-      [12, 6, 40], [64, 16, 120], [168, 48, 190], [244, 114, 182],
-      [126, 34, 206], [30, 27, 75], [14, 116, 180], [80, 200, 230] ] },
+  { id: 'nebula', label: 'Nebula', bg: 0xFF141008, stops: [
+      // Pillars-of-Creation palette: the wrap zone (far field and the
+      // mid-escape bands) is night-teal space, teal gas and turquoise
+      // mist climb to a gold ridgeline peak, then rust and dusty
+      // crimson fall back through shadow into the night
+      [10, 26, 38], [24, 66, 84], [52, 118, 128], [110, 182, 172], [196, 214, 164],
+      [230, 192, 116], [224, 156, 88], [186, 108, 72], [158, 74, 62], [26, 40, 48] ] },
   { id: 'earth', label: 'Earth tones', bg: 0xFF140F08, stops: [
       [46, 30, 18], [102, 68, 38], [158, 110, 62], [198, 160, 104],
       [126, 134, 86], [72, 86, 50], [142, 92, 52], [92, 62, 36] ] },
