@@ -400,6 +400,12 @@ function onWorkerMsg(idx, e) {
     // stale view: discard tiles, but the freed worker may serve
     // the new pending list immediately
     if (active) dispatchMore();
+    // the discarded job may have been the LAST outstanding one, and this
+    // path has no tiles to composite — so the phase-end/completion check
+    // the fresh path would have run must happen here too. Without it, a
+    // refine whose queue drains while stale jobs are still in flight
+    // freezes on "refining phase X/Y" until the next view change.
+    checkPhaseEnd();
     return;
   }
   const tiles = it.tiles;
