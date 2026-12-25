@@ -59,19 +59,6 @@ let flushPending = false;
    stops. `bg` tints the interior (non-escaping) pixels and the
    exposed strips during pans. */
 const THEMES = [
-  { id: 'spectrum', label: 'Spectrum', bg: 0xFF1F1814, stops: (() => {
-      // the original cosine rainbow, sampled as stops
-      const s = [];
-      for (let k = 0; k < 12; k++) {
-        const t = k / 12;
-        s.push([
-          Math.round(255 * (0.5 + 0.5 * Math.cos(6.2831853 * (t + 0.00)))),
-          Math.round(255 * (0.5 + 0.5 * Math.cos(6.2831853 * (t + 0.15)))),
-          Math.round(255 * (0.5 + 0.5 * Math.cos(6.2831853 * (t + 0.20)))),
-        ]);
-      }
-      return s;
-    })() },
   { id: 'nebula', label: 'Nebula', bg: 0xFF141008, stops: [
       // Pillars-of-Creation palette: the wrap zone (far field and the
       // mid-escape bands) is night-teal space, teal gas and turquoise
