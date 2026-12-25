@@ -1,16 +1,29 @@
 "use strict";
 /* ============================================================
-   Arbitrary-precision Mandelbrot (BigInt fixed-point),
-   spatially progressive, streaming worker pool.
+   Mandelbrot explorer — arbitrary-precision, progressive rendering.
 
-   This version fixes the "needs a pan to reach full resolution"
-   bug: the old scheduler re-queued a worker's unfinished tiles
-   at the HEAD of a queue whose dispatch pointer had already moved
-   past them, so those tiles were silently dropped. Now there is
-   a single `pending` array: dispatch splices from the front,
-   partial remainders are unshifted back to the front (retried
-   immediately), and a phase ends only when pending is empty AND
-   no chunks are in flight.
+   Coordinates are BigInt fixed-point: the view center is an exact
+   integer scaled by 2^S (S fractional bits, rescaled as the view
+   zooms), keeping deep-zoom orbits exact far past float64's limits.
+   The main thread and the worker pool run the same escape math —
+   the two kernels must stay bit-identical.
+
+   Rendering is spatially progressive: a pool of workers refines
+   16px tiles through block passes (16 -> 4 -> 1), compositing
+   results as they stream back so structure appears within ~10-20ms
+   of any view change.
+
+   Scheduler: one `pending` array holds unfinished tiles in dispatch
+   order. Dispatch splices chunks off the front; a chunk that runs
+   out of budget mid-tile is unshifted back for immediate retry; a
+   phase ends only when pending is empty AND no chunks are in
+   flight. View changes bump `epoch`; stale results are dropped and
+   their workers immediately serve the new queue.
+
+   Interaction stays instant: zoom/pan repaint from a float64
+   preview sampler (interior color at extreme depth) while the exact
+   render follows in the background; pans from an exact state only
+   re-render the exposed edge strips.
    ============================================================ */
 
 const canvas = document.getElementById('c');
@@ -225,7 +238,7 @@ function mandelWorker() {
 /* ---------------- worker pool ---------------- */
 let workers = [], nActive = 0;
 let freeWorkers = [];
-let inflight = [];        // per worker: { tiles, epoch } | null
+let workerJobs = [];      // per worker: { tiles, epoch } | null
 let inFlight = 0;         // outstanding dispatches (never reset; every
                           // dispatch +1, every return/onerror -1)
 const pool = [];
@@ -233,14 +246,14 @@ const pool = [];
 function startWorkers() {
   const hc = navigator.hardwareConcurrency || 4;
   nActive = Math.max(1, Math.min(hc - 1, 8));
-  inflight = new Array(nActive).fill(null);
+  workerJobs = new Array(nActive).fill(null);
   try {
     const src = '(' + mandelWorker.toString() + ')()';
     const url = URL.createObjectURL(new Blob([src], { type: 'text/javascript' }));
     for (let i = 0; i < nActive; i++) {
       const w = new Worker(url);
-      w.onmessage = ((idx) => (e) => onWorkerMsg(idx, e))(i);
-      w.onerror = ((idx) => () => onWorkerError(idx))(i);
+      w.onmessage = (e) => onWorkerMsg(i, e);
+      w.onerror = () => onWorkerError(i);
       workers.push(w);
       freeWorkers.push(i);
     }
@@ -251,8 +264,8 @@ function startWorkers() {
 
 function onWorkerError(idx) {
   inFlight--;
-  const it = inflight[idx];
-  inflight[idx] = null;
+  const it = workerJobs[idx];
+  workerJobs[idx] = null;
   // re-queue only if the work still belongs to the current view
   if (it && it.epoch === epoch) pending.unshift(...it.tiles);
   if (!freeWorkers.includes(idx)) freeWorkers.push(idx);
@@ -280,27 +293,25 @@ let pristine = false;
 let refinePhases = BLOCKS;     // [16, 4, 1] full | [4, 1] strip-only
 let tileFilter = null;         // Set of tile indices to refine | null = all
 
-function shuffleArr(n) {
+/* Fisher-Yates: shuffles in place, returns the list */
+function shuffle(list) {
+  for (let i = list.length - 1; i > 0; i--) {
+    const j = (Math.random() * (i + 1)) | 0;
+    const t = list[i]; list[i] = list[j]; list[j] = t;
+  }
+  return list;
+}
+
+function shuffledIndices(n) {
   const a = new Int32Array(n);
   for (let i = 0; i < n; i++) a[i] = i;
-  for (let i = n - 1; i > 0; i--) {
-    const j = (Math.random() * (i + 1)) | 0;
-    const t = a[i]; a[i] = a[j]; a[j] = t;
-  }
-  return Array.from(a);
+  return shuffle(Array.from(a));
 }
 
 function buildQueue(phase) {
   let list;
-  if (tileFilter) {
-    list = Array.from(tileFilter);
-    for (let i = list.length - 1; i > 0; i--) {
-      const j = (Math.random() * (i + 1)) | 0;
-      const t = list[i]; list[i] = list[j]; list[j] = t;
-    }
-  } else {
-    list = shuffleArr(tileCount);
-  }
+  if (tileFilter) list = shuffle(Array.from(tileFilter));
+  else list = shuffledIndices(tileCount);
   if (phase === refinePhases.length - 1) {
     // final phase: most expensive tiles first so the tail isn't slow
     const keys = new Float32Array(tileCount);
@@ -315,18 +326,26 @@ function currentView() {
   return { centerX, centerY, S, zoom, W, H, maxIter, block: refinePhases[curPhase], lut: LUT, bg: BG };
 }
 
-function startRefine() {
-  maxIter = Math.min(3000, 80 + 25 * Math.max(0, zoom));
-  clearTimeout(idleTimer);
-  refinePhases = BLOCKS;
-  tileFilter = null;
+function computeMaxIter() {
+  return Math.min(3000, 80 + 25 * Math.max(0, zoom));
+}
+
+function beginRefine(items) {
   curPhase = 0;
   pending = buildQueue(0);
   doneCount = 0;
-  totalItems = refinePhases.length * tileCount;
+  totalItems = items;
   active = true;
   dispatchMore();
   requestFlush();
+}
+
+function startRefine() {
+  maxIter = computeMaxIter();
+  clearTimeout(idleTimer);
+  refinePhases = BLOCKS;
+  tileFilter = null;
+  beginRefine(refinePhases.length * tileCount);
 }
 
 function startStripRefine() {
@@ -349,22 +368,16 @@ function startStripRefine() {
   if (set.size === tileCount) { startRefine(); return; }   // no savings
   refinePhases = [4, 1];
   tileFilter = set;
-  curPhase = 0;
-  pending = buildQueue(0);
-  doneCount = 0;
-  totalItems = refinePhases.length * set.size;
-  active = true;
-  dispatchMore();
-  requestFlush();
+  beginRefine(refinePhases.length * set.size);
 }
 
 function dispatchMore() {
-  if (nActive === 0) return;               // fallback driven by frame()
+  if (nActive === 0) { pump(); return; }   // fallback: frame() drives rendering
   while (active && pending.length > 0 && freeWorkers.length > 0) {
     const wi = freeWorkers.pop();
     const N = Math.min(CHUNK, pending.length);
     const tiles = pending.splice(0, N);    // remove from pending
-    inflight[wi] = { tiles, epoch };
+    workerJobs[wi] = { tiles, epoch };
     inFlight++;
     let buf = pool.pop();
     if (!buf || buf.byteLength < N * TILE * TILE * 4) buf = new ArrayBuffer(N * TILE * TILE * 4);
@@ -377,8 +390,8 @@ function onWorkerMsg(idx, e) {
   inFlight--;
   if (!freeWorkers.includes(idx)) freeWorkers.push(idx);
   const m = e.data;
-  const it = inflight[idx];
-  inflight[idx] = null;
+  const it = workerJobs[idx];
+  workerJobs[idx] = null;
   if (m.buf) pool.push(m.buf);
 
   if (m.epoch !== epoch || !it) {
@@ -449,7 +462,7 @@ function initCenter() { centerX = (-3n * (1n << BigInt(S))) / 5n; centerY = 0n; 
 function rescaleCenter(oldS) {
   const d = BigInt(S - oldS);
   if (d >= 0n) { centerX <<= d; centerY <<= d; }
-  else         { centerX >>= -d; centerY >>= -d; }
+  else { centerX >>= -d; centerY >>= -d; }
 }
 
 function sampleColor(px, py) {
@@ -515,10 +528,7 @@ function dispatchSync(budgetMs) {
     renderTileMain(ti % tileCols, (ti / tileCols) | 0, b);
     doneCount++;
   }
-  if (active && pending.length === 0) {
-    if (curPhase < refinePhases.length - 1) { curPhase++; pending = buildQueue(curPhase); }
-    else { active = false; pristine = true; dirtyX = []; dirtyY = []; }
-  }
+  checkPhaseEnd();
 }
 
 function frame() {
@@ -619,7 +629,7 @@ function invalidateRefine() {
   active = false;
   pending = [];
   doneCount = 0;
-  // NOTE: inflight/inFlight/freeWorkers are intentionally NOT reset.
+  // NOTE: workerJobs/inFlight/freeWorkers are intentionally NOT reset.
   // Stale worker results arrive within ~10ms, are discarded by the
   // epoch check, release their workers, and trigger dispatchMore so
   // freed workers serve the new pending list.
@@ -710,7 +720,9 @@ function pumpStrips() {
     // claim "fully refined" over unfixed strips).
     updateHud();
     if (stripJob && stripJob.pos < stripJob.rects.length) pumpStrips();
-    else { stripJob = null; scheduleIdleRefine(); }
+    // release the rAF slot: this callback has fired, and a stale id here
+    // would block pump() from scheduling the worker-less fallback frames
+    else { stripJob = null; raf = null; scheduleIdleRefine(); }
   });
 }
 
@@ -733,7 +745,7 @@ function newViewPreview() {
   pristine = false;   // coarse preview is not exact; full refine will follow
   // preview samplers need THIS view's iteration budget (colors depend
   // on escape counts)
-  maxIter = Math.min(3000, 80 + 25 * Math.max(0, zoom));
+  maxIter = computeMaxIter();
   // shallow zoom: the float sampler paints a full coarse preview in 1-2ms.
   // deep zoom: exact samples are ~100-300us each (maxIter grows with zoom),
   // so a synchronous coarse pass would freeze the UI 100ms+ per wheel tick;
@@ -753,7 +765,7 @@ function anchorZoom(mx, my, dir) {
   const ay = centerY + BigInt(my - (H >> 1)) * p;
   let nax, nay;
   if (dir > 0) { nax = ax + ((centerX - ax) >> 1n); nay = ay + ((centerY - ay) >> 1n); }
-  else         { nax = ax + (centerX - ax) * 2n;    nay = ay + (centerY - ay) * 2n; }
+  else { nax = ax + (centerX - ax) * 2n; nay = ay + (centerY - ay) * 2n; }
   const oldS = S;
   zoom = nz;
   S = Math.max(48, 48 + zoom);

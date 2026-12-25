@@ -1,21 +1,66 @@
-html, body { margin: 0; height: 100%; overflow: hidden; background: #000; }
+/* Mandelbrot explorer: fullscreen canvas, HUD overlay, controls, progress bar */
+
+html, body {
+  margin: 0;
+  height: 100%;
+  overflow: hidden;
+  background: #000;
+}
 
 /* touch-action: none keeps browser pan/pinch/scroll gestures away from
    the canvas so the app owns every finger movement; the callout rule
    suppresses the iOS long-press menu */
-canvas { display: block; cursor: grab; touch-action: none; -webkit-touch-callout: none; }
-canvas:active { cursor: grabbing; }
+canvas {
+  display: block;
+  cursor: grab;
+  touch-action: none;
+  -webkit-touch-callout: none;
+}
+
+canvas:active {
+  cursor: grabbing;
+}
 
 #hud {
-  position: fixed; top: 10px; left: 10px; color: #cde;
-  font: 12px/1.5 monospace; background: rgba(0,10,20,.75);
-  padding: 10px 14px; border-radius: 8px; user-select: none;
-  pointer-events: none; white-space: pre;
+  position: fixed;
+  top: 10px;
+  left: 10px;
+  color: #cde;
+  font: 12px/1.5 monospace;
+  background: rgba(0, 10, 20, 0.75);
+  padding: 10px 14px;
+  border-radius: 8px;
+  user-select: none;
+  pointer-events: none;
+  white-space: pre;
 }
-#controls { position: fixed; bottom: 12px; left: 10px; }
+
+#controls {
+  position: fixed;
+  bottom: 12px;
+  left: 10px;
+}
+
 #controls select {
-  background: #123; color: #cde; border: 1px solid #356; border-radius: 6px;
-  padding: 6px 8px; margin-right: 6px; cursor: pointer; font: 13px monospace;
+  background: #123;
+  color: #cde;
+  border: 1px solid #356;
+  border-radius: 6px;
+  padding: 6px 8px;
+  margin-right: 6px;
+  cursor: pointer;
+  font: 13px monospace;
 }
-#controls select:hover { background: #234; }
-#bar { position: fixed; top: 0; left: 0; height: 3px; background: #3af; width: 0%; }
+
+#controls select:hover {
+  background: #234;
+}
+
+#bar {
+  position: fixed;
+  top: 0;
+  left: 0;
+  height: 3px;
+  background: #3af;
+  width: 0%;
+}
