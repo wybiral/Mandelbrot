@@ -913,13 +913,11 @@ function updateHud() {
     label = `refining phase ${curPhase + 1}/${refinePhases.length} ${pct.toFixed(0)}%`;
   } else if (stripJob || dirtyX.length || dirtyY.length) label = 'fixing edges';
   bar.style.width = pct.toFixed(1) + '%';
+  // only what the user acts on: where they are, how deep, how far along
   hud.textContent =
-    `Mandelbrot\n` +
-    `zoom:      ${mag >= 1e5 ? mag.toExponential(2) : mag.toFixed(1)}x\n` +
-    `precision: ${S} fractional bits (exact)\n` +
-    `center:    ${fpToFloat(centerX).toPrecision(14)}, ${fpToFloat(centerY).toPrecision(14)}\n` +
-    `threads:   ${nActive} workers (${nActive - freeWorkers.length} busy)\n` +
-    `max iter:  ${maxIter}   ${label}`;
+    `zoom:   ${mag >= 1e5 ? mag.toExponential(2) : mag.toFixed(1)}x\n` +
+    `center: ${fpToFloat(centerX).toPrecision(14)}, ${fpToFloat(centerY).toPrecision(14)}\n` +
+    label;
 }
 
 /* ---------------- setup ---------------- */
